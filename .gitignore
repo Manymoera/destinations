@@ -1,0 +1,6 @@
+*.txt
+.venv
+.env
+build
+dist
+*.spec

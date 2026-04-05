@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Назначения</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+    <div class="container mt-5" style="max-width: 900px;">
+        <h4>Задача о назначениях</h4>
+
+        <div class="card">
+            <h6>Импорт данных</h6>
+            <div class="file-input-wrapper" onclick="document.getElementById('fileInput').click()">
+                <span id="fileName">Выберите JSON файл или перетащите его сюда</span>
+                <input type="file" id="fileInput" hidden accept=".json" onchange="handleFileUpload(event)">
+            </div>
+        </div>
+
+        <div class="card">
+            <h6>Конфигурация параметров</h6>
+            <div class="row g-3">
+                <div class="col-md-3">
+                    <label>Размерность матриц</label>
+                    <input type="number" id="n_val" class="form-control" value="3">
+                </div>
+                <div class="col-md-3">
+                    <label>Кол-во ограничений</label>
+                    <input type="number" id="k_val" class="form-control" value="1">
+                </div>
+                <div class="col-md-3">
+                    <label>Макс. итераций</label>
+                    <input type="number" id="n_max" class="form-control" value="100">
+                </div>
+                <div class="col-12">
+                    <button class="btn btn-white" onclick="generateInputs()">Создать матрицы</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h6>Ввод данных задачи</h6>
+            <div id="c-matrix-section">
+                <div class="matrix-title">Матрица стоимостей</div>
+                <div id="c-container" class="mb-4"></div>
+            </div>
+
+            <div id="d-matrices-section">
+            </div>
+
+            <button class="btn btn-white mt-4" onclick="solve()">Получить решение</button>
+        </div>
+
+        <div class="card">
+            <h6>Результаты</h6>
+            <div class="result-item">
+                <span class="result-label">Выбранные назначения</span>
+                <div id="res-x" class="result-value" style="white-space: pre-wrap;">-</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function generateInputs() {
+            const n = parseInt(document.getElementById('n_val').value);
+            const k = parseInt(document.getElementById('k_val').value);
+
+            // 1. Генерация матрицы C
+            let cHtml = '<table class="mx-auto">';
+            for (let i = 0; i < n; i++) {
+                cHtml += '<tr>';
+                for (let j = 0; j < n; j++) {
+                    cHtml += `<td><input type="number" class="matrix-input c-cell" value="10"></td>`;
+                }
+                cHtml += '</tr>';
+            }
+            document.getElementById('c-container').innerHTML = cHtml + '</table>';
+
+            // 2. Генерация блоков ограничений (D, b и lambda для каждого K)
+            let dHtml = '';
+            for (let m = 0; m < k; m++) {
+                dHtml += `
+        <div class="matrix-wrapper card" style="background-color: #252525;">
+            <div class="matrix-title">Ограничение #${m + 1}</div>
+            <div class="table-responsive">
+                <table class="mx-auto">`;
+                for (let i = 0; i < n; i++) {
+                    dHtml += '<tr>';
+                    for (let j = 0; j < n; j++) {
+                        dHtml += `<td><input type="number" class="matrix-input d-cell-${m}" value="1"></td>`;
+                    }
+                    dHtml += '</tr>';
+                }
+                dHtml += `
+                </table>
+            </div>
+            <div class="row g-2 mt-2">
+                <div class="col-6">
+                    <label>Лимит b${m + 1}</label>
+                    <input type="number" class="form-control b-val" value="5">
+                </div>
+                <div class="col-6">
+                    <label>Начальный λ${m + 1}</label>
+                    <input type="number" step="0.1" class="form-control lambda-val" value="1.0">
+                </div>
+            </div>
+        </div>`;
+            }
+            document.getElementById('d-matrices-section').innerHTML = dHtml;
+        }
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            document.getElementById('fileName').innerText = file.name;
+
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    document.getElementById('n_val').value = data.n;
+                    document.getElementById('k_val').value = data.K;
+                    document.getElementById('n_max').value = data.N_max || 100;
+
+                    generateInputs(); // Пересоздаем структуру
+
+                    setTimeout(() => {
+                        // Заполнение C
+                        const cInputs = document.querySelectorAll('.c-cell');
+                        data.C.flat().forEach((val, i) => cInputs[i].value = val);
+
+                        // Заполнение D, b и lambda для каждого K
+                        for (let m = 0; m < data.K; m++) {
+                            const dInputs = document.querySelectorAll(`.d-cell-${m}`);
+                            data.D[m].flat().forEach((val, i) => dInputs[i].value = val);
+
+                            document.querySelectorAll('.b-val')[m].value = data.b[m];
+                            document.querySelectorAll('.lambda-val')[m].value = data.lambda_0 ? data.lambda_0[m] : 1.0;
+                        }
+                    }, 100);
+                } catch (err) {
+                    alert("Ошибка в формате JSON: " + err.message);
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        async function solve() {
+            const n = parseInt(document.getElementById('n_val').value);
+            const k = parseInt(document.getElementById('k_val').value);
+
+            // Собираем матрицу C
+            const C = [];
+            const cInputs = document.querySelectorAll('.c-cell');
+            for (let i = 0; i < n; i++) {
+                let row = [];
+                for (let j = 0; j < n; j++) row.push(parseFloat(cInputs[i * n + j].value));
+                C.push(row);
+            }
+
+            // Собираем тензор D, векторы b и lambda_0
+            const D = [];
+            const b = [];
+            const lambda_0 = [];
+
+            const bInputs = document.querySelectorAll('.b-val');
+            const lInputs = document.querySelectorAll('.lambda-val');
+
+            for (let m = 0; m < k; m++) {
+                const dMat = [];
+                const dInputs = document.querySelectorAll(`.d-cell-${m}`);
+                for (let i = 0; i < n; i++) {
+                    let row = [];
+                    for (let j = 0; j < n; j++) row.push(parseFloat(dInputs[i * n + j].value));
+                    dMat.push(row);
+                }
+                D.push(dMat);
+                b.push(parseFloat(bInputs[m].value));
+                lambda_0.push(parseFloat(lInputs[m].value));
+            }
+
+            const response = await fetch('/solve', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    n, K: k,
+                    N_max: parseInt(document.getElementById('n_max').value),
+                    C, D, b, lambda_0
+                })
+            });
+
+            const res = await response.json();
+            if (res.error) {
+                alert("Ошибка сервера: " + res.error);
+                return;
+            }
+
+            document.getElementById('res-x').innerText = res.x_matrix.map(row => row.join('  ')).join('\n');
+            document.getElementById('res-lambda').innerText = res.lambdas.map(l => l.toFixed(4)).join(', ');
+        }
+
+        window.onload = generateInputs;
+    </script>
+</body>
+
+</html>
